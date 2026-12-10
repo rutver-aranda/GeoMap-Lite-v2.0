@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="GeoMap Pro" />
-  <title>GeoMap Pro v2.5 — Generador de Planos Cartográficos y Levantamiento GPS en Campo</title>
+  <title>GeoMap Pro v2.6 — Generador de Planos Cartográficos y Levantamiento GPS en Campo</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
@@ -1029,7 +1029,7 @@
           </svg>
         </div>
         <div>
-          <h1>GeoMap Pro v2.5</h1>
+          <h1>GeoMap Pro v2.6</h1>
           <p>Generador de Planos Cartográficos y Levantamiento GPS en Campo</p>
         </div>
       </div>
@@ -1141,6 +1141,12 @@
             Seleccionar archivo CSV
           </div>
           <div class="upload-hint">Acepta columnas como <strong>Lat, Lon</strong> o <strong>Vertice, Lat, Lon</strong> o <strong>X, Y</strong> (separado por comas o punto y coma).</div>
+        </div>
+        <div id="csvParcelPicker" style="display:none;margin-top:12px;padding:12px;background:#fff;border:1.5px solid #86efac;border-radius:10px;">
+          <label for="csvParcelSelect" style="display:block;font-size:0.84rem;font-weight:700;color:#14532d;margin-bottom:6px;">
+            Se detectaron varias parcelas en el CSV — elige cuál cargar:
+          </label>
+          <select id="csvParcelSelect" style="width:100%;min-height:42px;padding:8px 12px;border-radius:8px;border:1.5px solid var(--border);font-size:0.92rem;"></select>
         </div>
         <div style="display:flex;justify-content:flex-end;margin-top:10px;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-outline btn-sm" id="btnDownloadSampleCsv">Descargar CSV de ejemplo</button>
@@ -1719,47 +1725,151 @@
       box.classList.add('show');
     }
 
+    function normalizeHeader(h) {
+      return h.toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9_]/g, '');
+    }
+
+    function splitCsvLine(line, sep) {
+      const result = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === sep && !inQuotes) {
+          result.push(cur.trim().replace(/^"|"$/g, ''));
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      result.push(cur.trim().replace(/^"|"$/g, ''));
+      return result;
+    }
+
     function parseCsvText(text) {
-      const crs = document.getElementById('inputCrs').value;
+      let crs = document.getElementById('inputCrs').value;
       const zone = parseInt(document.getElementById('utmZoneInput').value, 10) || 15;
       const hemi = document.getElementById('utmHemiInput').value || 'N';
 
       const clean = text.replace(/^\uFEFF/, '').trim();
       const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      const parsed = [];
+      if (!lines.length) return { groups: {}, detectedCrs: crs };
 
-      for (const line of lines) {
-        const sep = line.includes(';') ? ';' : (line.includes('\t') ? '\t' : ',');
-        const cols = line.split(sep).map(c => c.trim().replace(/^"|"$/g, ''));
-        const nums = cols.map(c => Number(c));
+      // Detectar separador en la primera línea
+      const firstLine = lines[0];
+      const sep = firstLine.includes(';') ? ';' : (firstLine.includes('\t') ? '\t' : ',');
+      const firstCols = splitCsvLine(firstLine, sep);
+      const normHeaders = firstCols.map(normalizeHeader);
 
-        // Buscar pares numéricos (soporta "V1, Lat, Lon" o "Lat, Lon")
-        let n1 = null, n2 = null, label = null;
-        if (cols.length >= 3 && !isNaN(nums[1]) && !isNaN(nums[2])) {
-          label = cols[0];
-          n1 = nums[1];
-          n2 = nums[2];
-        } else if (cols.length >= 2 && !isNaN(nums[0]) && !isNaN(nums[1])) {
-          n1 = nums[0];
-          n2 = nums[1];
-        } else {
-          continue; // probablemente encabezado
-        }
+      // Detectar si la primera fila es encabezado
+      const hasHeader = firstCols.some(c => isNaN(Number(c)) || c === '');
+      let latIdx = -1, lonIdx = -1, utmXIdx = -1, utmYIdx = -1;
+      let vertIdx = -1, parcelIdx = -1, ownerIdx = -1;
 
-        if (crs === 'utm') {
-          const geo = utmToLatLon(n1, n2, zone, hemi);
-          parsed.push({ id: label || `V${parsed.length + 1}`, lat: geo.lat, lon: geo.lon });
-        } else if (crs === 'wgs84_lonlat') {
-          if (Math.abs(n2) <= 90 && Math.abs(n1) <= 180) {
-            parsed.push({ id: label || `V${parsed.length + 1}`, lat: n2, lon: n1 });
-          }
-        } else {
-          if (Math.abs(n1) <= 90 && Math.abs(n2) <= 180) {
-            parsed.push({ id: label || `V${parsed.length + 1}`, lat: n1, lon: n2 });
-          }
+      if (hasHeader) {
+        normHeaders.forEach((h, i) => {
+          if (latIdx === -1 && /^(lat|latitud|latitude|ygeo|lat_wgs84)$/.test(h)) latIdx = i;
+          else if (lonIdx === -1 && /^(lon|long|longitud|longitude|lng|xgeo|lon_wgs84)$/.test(h)) lonIdx = i;
+          else if (utmXIdx === -1 && /^(este|easting|utmx|utm_x|utmeste|utm_este|utm_este_x|coordx|x)$/.test(h)) utmXIdx = i;
+          else if (utmYIdx === -1 && /^(norte|northing|utmy|utm_y|utmnorte|utm_norte|utm_norte_y|coordy|y)$/.test(h)) utmYIdx = i;
+          else if (vertIdx === -1 && /^(vertice|vert|v|punto|puntoid|id|num|no|numero)$/.test(h)) vertIdx = i;
+          else if (parcelIdx === -1 && /^(parcela|lote|predio|poligono|clave)$/.test(h)) parcelIdx = i;
+          else if (ownerIdx === -1 && /^(beneficiario|productor|propietario|nombre|titular)$/.test(h)) ownerIdx = i;
+        });
+
+        // Auto-ajustar CRS si los encabezados son explícitos
+        if (latIdx !== -1 && lonIdx !== -1) {
+          crs = 'wgs84_latlon';
+        } else if (utmXIdx !== -1 && utmYIdx !== -1 && crs !== 'utm') {
+          crs = 'utm';
         }
       }
-      return parsed;
+
+      const startRow = hasHeader ? 1 : 0;
+      const groups = {};
+
+      for (let r = startRow; r < lines.length; r++) {
+        const cols = splitCsvLine(lines[r], sep);
+        if (cols.length < 2) continue;
+
+        let lat = null, lon = null, label = null;
+        let parcelVal = parcelIdx !== -1 && cols[parcelIdx] ? cols[parcelIdx] : 'Polígono único';
+        let ownerVal = ownerIdx !== -1 && cols[ownerIdx] ? cols[ownerIdx] : '';
+
+        if (latIdx !== -1 && lonIdx !== -1) {
+          const vLat = Number(cols[latIdx]);
+          const vLon = Number(cols[lonIdx]);
+          if (isNaN(vLat) || isNaN(vLon)) continue;
+          // Si por error el archivo trae valores > 180 en columnas llamadas lat/lon, ignorar como geográficas
+          if (Math.abs(vLat) <= 90 && Math.abs(vLon) <= 180) {
+            lat = vLat;
+            lon = vLon;
+          }
+          if (vertIdx !== -1 && cols[vertIdx]) {
+            const rawV = cols[vertIdx];
+            label = /^\d+$/.test(rawV) ? `V${rawV}` : rawV;
+          }
+        } else if (utmXIdx !== -1 && utmYIdx !== -1) {
+          const vx = Number(cols[utmXIdx]);
+          const vy = Number(cols[utmYIdx]);
+          if (isNaN(vx) || isNaN(vy)) continue;
+          const geo = utmToLatLon(vx, vy, zone, hemi);
+          lat = geo.lat;
+          lon = geo.lon;
+          if (vertIdx !== -1 && cols[vertIdx]) {
+            const rawV = cols[vertIdx];
+            label = /^\d+$/.test(rawV) ? `V${rawV}` : rawV;
+          }
+        } else {
+          // Respaldo inteligente sin encabezados reconocidos: tomar las ÚLTIMAS dos columnas numéricas
+          const numIndices = [];
+          cols.forEach((c, idx) => {
+            if (c !== '' && !isNaN(Number(c))) numIndices.push(idx);
+          });
+          if (numIndices.length < 2) continue;
+          const i1 = numIndices[numIndices.length - 2];
+          const i2 = numIndices[numIndices.length - 1];
+          const n1 = Number(cols[i1]);
+          const n2 = Number(cols[i2]);
+
+          // Detectar UTM automáticamente si los valores son grandes
+          if (crs === 'utm' || Math.abs(n1) > 180 || Math.abs(n2) > 180) {
+            crs = 'utm';
+            const geo = utmToLatLon(n1, n2, zone, hemi);
+            lat = geo.lat;
+            lon = geo.lon;
+          } else if (crs === 'wgs84_lonlat') {
+            if (Math.abs(n2) <= 90 && Math.abs(n1) <= 180) { lat = n2; lon = n1; }
+          } else {
+            if (Math.abs(n1) <= 90 && Math.abs(n2) <= 180) { lat = n1; lon = n2; }
+          }
+
+          if (vertIdx !== -1 && cols[vertIdx]) {
+            const rawV = cols[vertIdx];
+            label = /^\d+$/.test(rawV) ? `V${rawV}` : rawV;
+          } else if (i1 > 0 && cols[i1 - 1]) {
+            const rawV = cols[i1 - 1];
+            label = /^\d+$/.test(rawV) ? `V${rawV}` : rawV;
+          }
+        }
+
+        if (lat === null || lon === null) continue;
+        const groupKey = ownerVal && parcelIdx !== -1
+          ? `${ownerVal} — Parcela ${parcelVal}`
+          : (parcelIdx !== -1 ? `Parcela ${parcelVal}` : 'Polígono único');
+
+        if (!groups[groupKey]) {
+          groups[groupKey] = { owner: ownerVal, parcel: parcelIdx !== -1 ? `Parcela ${parcelVal}` : '', pts: [] };
+        }
+        const ptList = groups[groupKey].pts;
+        ptList.push({ id: label || `V${ptList.length + 1}`, lat, lon });
+      }
+
+      return { groups, detectedCrs: crs };
     }
 
     // ===== TABLA MANUAL =====
@@ -3102,19 +3212,58 @@
 
     document.getElementById('inputCrs').addEventListener('change', updateCrsLabels);
 
-    // Importación CSV
+    // Importación CSV con soporte para múltiples columnas y múltiples parcelas
+    let lastCsvGroups = {};
+
+    function applyCsvGroup(groupKey) {
+      const grp = lastCsvGroups[groupKey];
+      if (!grp || grp.pts.length < 3) {
+        showToast('Esta parcela tiene menos de 3 vértices válidos.');
+        return;
+      }
+      setVerticesFromLatLon(grp.pts);
+      const ownerInp = document.getElementById('ownerName');
+      const parcelInp = document.getElementById('parcelName');
+      if (grp.owner) ownerInp.value = grp.owner;
+      if (grp.parcel) parcelInp.value = grp.parcel;
+      showToast(`Cargado: ${groupKey} (${grp.pts.length} vértices)`);
+    }
+
+    document.getElementById('csvParcelSelect').addEventListener('change', (e) => {
+      applyCsvGroup(e.target.value);
+    });
+
     document.getElementById('csvFileInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = (ev) => {
-        const pts = parseCsvText(ev.target.result);
-        if (pts.length < 3) {
-          showToast('No se encontraron al menos 3 coordenadas válidas. Revisa el formato seleccionado.');
+        const { groups, detectedCrs } = parseCsvText(ev.target.result);
+        const keys = Object.keys(groups).filter(k => groups[k].pts.length >= 3);
+
+        if (!keys.length) {
+          showToast('No se encontraron al menos 3 coordenadas válidas. Revisa los encabezados del CSV.');
           return;
         }
-        setVerticesFromLatLon(pts);
-        showToast(`CSV cargado correctamente (${pts.length} vértices)`);
+
+        // Sincronizar selector de CRS con lo detectado en el archivo
+        if (detectedCrs && document.getElementById('inputCrs').value !== detectedCrs) {
+          document.getElementById('inputCrs').value = detectedCrs;
+          updateCrsLabels();
+        }
+
+        lastCsvGroups = groups;
+        const picker = document.getElementById('csvParcelPicker');
+        const sel = document.getElementById('csvParcelSelect');
+
+        if (keys.length > 1) {
+          sel.innerHTML = keys.map(k => `<option value="${k.replace(/"/g, '&quot;')}">${k} (${groups[k].pts.length} vértices)</option>`).join('');
+          picker.style.display = 'block';
+        } else {
+          picker.style.display = 'none';
+        }
+
+        applyCsvGroup(keys[0]);
       };
       reader.readAsText(file);
       e.target.value = '';
