@@ -1,7 +1,7 @@
-# GeoMap-Lite-v2.0
-Generación automática de planos cartográficos - Versión con copyright.
+# GeoMap Pro
+Generación automática de planos cartográficos
 
-GeoMap Pro v2.0 es una herramienta web de ingeniería cartográfica y topográfica concebida, desarrollada y programada por el Ing. Rutver Aranda Arguello. Su objetivo central es resolver el problema recurrente en el trabajo técnico de campo y gabinete: la generación rápida, estandarizada y directa de planos perimétricos y cuadros de construcción para parcelas agrícolas y predios rústicos.
+GeoMap Pro es una herramienta web de ingeniería cartográfica y topográfica concebida, desarrollada y programada por el Ing. Rutver Aranda Arguello. Su objetivo central es resolver el problema recurrente en el trabajo técnico de campo y gabinete: la generación rápida, estandarizada y directa de planos perimétricos y cuadros de construcción para parcelas agrícolas y predios rústicos.
 
 La problemática: Los flujos tradicionales en software SIG de escritorio.
 1. En las labores cotidianas de asesoría técnica, delimitación parcelaria, ordenamiento territorial y gestión agroforestal, la elaboración de un plano técnico para entregar a productores o anexar a expedientes técnicos suele demandar un flujo fragmentado y repetitivo en sistemas de información geográfica convencionales (como QGIS o ArcGIS):
